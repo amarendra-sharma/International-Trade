@@ -232,13 +232,31 @@
   }
 
   /* ---------------- camera-proctored graded quizzes in self-study sections ---------------- */
+  /* flags[cid] = this course's graded quizzes run on camera: every self-study section,
+     plus any course whose quiz_camera_mode is 'flag' or 'block' (camModes[cid]).
+     Courses created before quiz_camera_mode existed fall back to the self-study flag. */
+  var camModes = {};
+  function lookupCam(cid) {
+    return C.sb.from(C.courseTable).select('is_self_study,quiz_camera_mode').eq('id', cid).maybeSingle().then(function (r) {
+      if (r && r.error) {
+        return C.sb.from(C.courseTable).select('is_self_study').eq('id', cid).maybeSingle().then(function (r2) {
+          var ss2 = !!(r2 && r2.data && r2.data.is_self_study);
+          if (r2 && !r2.error) { camModes[cid] = ss2 ? 'block' : 'off'; flags[cid] = ss2; }
+          return flags[cid];
+        });
+      }
+      var d = (r && r.data) ? r.data : null, ss = !!(d && d.is_self_study);
+      var m = ss ? 'block' : ((d && (d.quiz_camera_mode === 'flag' || d.quiz_camera_mode === 'block')) ? d.quiz_camera_mode : 'off');
+      if (r && !r.error) { camModes[cid] = m; flags[cid] = (m !== 'off'); }
+      return flags[cid];
+    });
+  }
   function prefetch(cid) {
     if (!cid || !C || flags[cid] !== undefined) { return; }
-    C.sb.from(C.courseTable).select('is_self_study').eq('id', cid).maybeSingle().then(function (r) {
-      if (r && !r.error) { flags[cid] = !!(r.data && r.data.is_self_study); }
-    }, function () {});
+    lookupCam(cid).then(function () {}, function () {});
   }
   function isSelfStudyCached(cid) { return flags[cid]; }
+  function quizCameraMode(cid) { return camModes[cid] || (flags[cid] ? 'block' : 'off'); }
   /* Call at the top of the console's graded-quiz start. Returns true when it has taken over
      (self-study section): it shows the camera check-in, starts monitoring, then calls proceed().
      When the flag is not known yet it looks it up first and then either takes over or calls proceed(). */
@@ -247,8 +265,7 @@
     if (flags[cid] === false) { return false; }
     if (flags[cid] === undefined) {
       if (area) { area.innerHTML = '<div class="card"><span class="spinner"></span> &nbsp;Preparing your quiz…</div>'; }
-      C.sb.from(C.courseTable).select('is_self_study').eq('id', cid).maybeSingle().then(function (r) {
-        flags[cid] = !!(r && r.data && r.data.is_self_study);
+      lookupCam(cid).then(function () {
         if (area) { area.innerHTML = ''; }
         if (flags[cid]) { cameraQuiz(area, chapter, cid, proceed); } else { proceed(); }
       }, function () { if (area) { area.innerHTML = ''; } proceed(); });
@@ -264,7 +281,7 @@
       return;
     }
     var s = S();
-    var cfg = { id: C.quizExamId(chapter, cid), course_id: cid, proctored: true, camera_mode: 'block', sessionLabel: 'quiz' };
+    var cfg = { id: C.quizExamId(chapter, cid), course_id: cid, proctored: true, camera_mode: quizCameraMode(cid), sessionLabel: 'quiz' };
     if (C.quizTable) { cfg.table = C.quizTable; }
     global.__mnpUserId = s.user.id;
     P.runConsent(cfg, area, function () {
@@ -445,7 +462,7 @@
     init: function (cfg) { C = cfg; },
     mountHome: mountHome, mountAdmin: mountAdmin,
     bodyLink: bodyLink, wireBodies: wireBodies,
-    prefetch: prefetch, isSelfStudyCached: isSelfStudyCached, quizGate: quizGate, quizDone: quizDone,
+    prefetch: prefetch, isSelfStudyCached: isSelfStudyCached, quizCameraMode: quizCameraMode, quizGate: quizGate, quizDone: quizDone,
     handleSignupParam: handleSignupParam
   };
 })(window);

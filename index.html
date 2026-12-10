@@ -540,7 +540,7 @@
 <script src="mn-proctor.js"></script>
 <script src="sheetwise-core.js?v=itsw1"></script>
 <script src="it-sw-portal.js?v=itsw1"></script>
-<script src="mn-selfstudy.js"></script>
+<script src="mn-selfstudy.js?v=qcam1"></script>
 <script>
 /* ====================================================================
    CONFIG
@@ -597,7 +597,7 @@ if(typeof MNSelfStudy!=='undefined'){
 function itQuizProctorCfg(chapter, courseId){
   if(typeof MNSelfStudy!=='undefined' && MNSelfStudy.isSelfStudyCached(courseId)){
     window.__mnpUserId = State.user ? State.user.id : null;
-    return { id: 'quiz-ch' + chapter + '-' + courseId, course_id: courseId, camera_mode: 'block', proctored: true, table: 'it_ss_proctor_events', sessionLabel: 'quiz' };
+    return { id: 'quiz-ch' + chapter + '-' + courseId, course_id: courseId, camera_mode: (MNSelfStudy.quizCameraMode ? MNSelfStudy.quizCameraMode(courseId) : 'block'), proctored: true, table: 'it_ss_proctor_events', sessionLabel: 'quiz' };
   }
   return { id: 'quiz-ch' + chapter, course_id: courseId, camera_mode: 'off', proctored: true, noPersist: true, sessionLabel: 'quiz' };
 }
@@ -1509,6 +1509,9 @@ function openCourseModal(courseId){
     '<div style="display:grid;grid-template-columns:repeat(5,1fr);gap:8px;">'+
       wInput('cmWr','Reading',v.wr)+wInput('cmWq','Quizzes',v.wq)+wInput('cmWa','Arenas',v.wa)+wInput('cmWm','Midterm',v.wm)+wInput('cmWf','Final',v.wf)+
     '</div><div id="cmWsum" style="font-size:11.5px;color:var(--text-subtle);margin-top:6px;"></div></div>'+
+    '<div class="field"><label>Graded quizzes: webcam proctoring</label>'+
+      '<select id="cmQuizCam">'+(function(){ var cur=c?(c.quiz_camera_mode||'off'):'block'; return [['block','On \u2014 camera required (same check-in as exams)'],['flag','On \u2014 a student without a camera can still take it (flagged)'],['off','Off \u2014 fullscreen and tab checks only, no camera']].map(function(o){ return '<option value="'+o[0]+'"'+(o[0]===cur?' selected':'')+'>'+o[1]+'</option>'; }).join(''); })()+'</select>'+
+      '<div style="font-size:11.5px;color:var(--text-subtle);margin-top:4px;">Students see the camera check-in before each graded chapter quiz; the integrity record and snapshots are on the Exams page under <b>Quiz integrity</b>. Self-study sections are always on camera.</div></div>'+
     '<div class="field"><label>Required arenas (how many count toward the arena grade)</label>'+
       '<input id="cmReqArenas" type="number" min="1" max="13" value="'+(v.reqArenas)+'" style="width:90px;">'+
       '<div style="font-size:11.5px;color:var(--text-subtle);margin-top:4px;">The arena grade uses each student\u2019s best N arena performances \u00f7 N. Default 13 = all arenas. Lower it if you assign fewer.</div></div>'+
@@ -1537,6 +1540,7 @@ function openCourseModal(courseId){
       access_starts:$('cmStart').value||null, access_ends:$('cmEnd').value||null,
       weight_reading:num('cmWr'), weight_quizzes:num('cmWq'), weight_arenas:num('cmWa'), weight_midterm:num('cmWm'), weight_final:num('cmWf'),
       required_arenas:(function(){ var n=parseInt($('cmReqArenas').value,10); if(isNaN(n)||n<1){ n=13; } if(n>13){ n=13; } return n; })() };
+    if($('cmQuizCam')){ payload.quiz_camera_mode=$('cmQuizCam').value; }
     $('cmSave').disabled=true;
     var op;
     if(isNew){ payload.owner_id=State.user.id; op=sb.from('it_courses').insert(payload); }
@@ -4106,12 +4110,36 @@ function openSubmissions(asgId, title, points){
   });
 }
 
+// Integrity records from camera-proctored graded chapter quizzes (one per student per chapter):
+// flags, events and the snapshots taken when a rule was broken.
+function openQuizIntegrity(){
+  var cid=State.teachCourseId; if(!cid){ alert('Select a course first.'); return; }
+  var chs=(typeof STUDENT_CHAPTERS!=='undefined' && STUDENT_CHAPTERS.length)?STUDENT_CHAPTERS:CHAPTERS;
+  var m=document.createElement('div'); m.className='modal-bg';
+  m.innerHTML='<div class="modal" style="max-width:760px;"><h2 style="margin-bottom:6px;">Quiz integrity</h2>'+
+    '<div style="font-size:12.5px;color:var(--text-muted);margin-bottom:12px;">Graded chapter quizzes taken with the webcam on (set per course under Courses \u2192 Edit \u2192 Graded quizzes). Pick a chapter to see each student\u2019s flags and snapshots.</div>'+
+    '<div class="field"><label>Chapter</label><select id="qiCh">'+chs.map(function(ch){ return '<option value="'+ch.n+'">Ch '+ch.n+' \u00b7 '+esc(ch.title)+'</option>'; }).join('')+'</select></div>'+
+    '<div id="qiBody" style="max-height:60vh;overflow:auto;margin-top:8px;"></div>'+
+    '<div class="inline-actions" style="justify-content:flex-end;margin-top:12px;"><button class="btn btn-ghost" id="qiClose">Close</button></div></div>';
+  $('modalHost').appendChild(m);
+  function close(){ if(m.parentNode){ m.parentNode.removeChild(m); } }
+  $('qiClose').addEventListener('click', close);
+  m.addEventListener('click', function(e){ if(e.target===m){ close(); } });
+  function show(){
+    var n=$('qiCh').value;
+    if(typeof MNProctor==='undefined'){ $('qiBody').textContent='Proctoring module not loaded.'; return; }
+    MNProctor.renderIntegrityLog('quiz-ch'+n+'-'+cid, $('qiBody'), 'it_ss_proctor_events');
+  }
+  $('qiCh').addEventListener('change', show); show();
+}
+
 function renderExams(host){
   if(!needCourse(host)){ return; }
-  host.innerHTML='<div style="margin-bottom:16px;display:flex;gap:10px;flex-wrap:wrap;"><button class="btn btn-primary" id="newExamBtn">+ Assemble exam</button><button class="btn btn-ghost" id="libBtn">\uD83D\uDCDA Use a ready-made exam</button><button class="btn btn-ghost" id="quizDlBtn">\u23F0 Quiz deadlines</button><button class="btn btn-ghost" id="readDlBtn">\uD83D\uDCD6 Reading deadlines</button><button class="btn btn-ghost" id="arenaDlBtn">\uD83C\uDFAE Arena deadlines</button></div><div id="examList">'+loadingCard()+'</div><div id="paperExamList" style="margin-top:22px;"></div>';
+  host.innerHTML='<div style="margin-bottom:16px;display:flex;gap:10px;flex-wrap:wrap;"><button class="btn btn-primary" id="newExamBtn">+ Assemble exam</button><button class="btn btn-ghost" id="libBtn">\uD83D\uDCDA Use a ready-made exam</button><button class="btn btn-ghost" id="quizDlBtn">\u23F0 Quiz deadlines</button><button class="btn btn-ghost" id="readDlBtn">\uD83D\uDCD6 Reading deadlines</button><button class="btn btn-ghost" id="arenaDlBtn">\uD83C\uDFAE Arena deadlines</button><button class="btn btn-ghost" id="quizIntgBtn" title="Camera and integrity records from graded chapter quizzes">\uD83D\uDCF9 Quiz integrity</button></div><div id="examList">'+loadingCard()+'</div><div id="paperExamList" style="margin-top:22px;"></div>';
   $('newExamBtn').addEventListener('click', function(){ openAssembler(); });
   $('libBtn').addEventListener('click', function(){ openExamLibrary(); });
   $('quizDlBtn').addEventListener('click', function(){ openQuizDeadlines(); });
+  if($('quizIntgBtn')){ $('quizIntgBtn').addEventListener('click', function(){ openQuizIntegrity(); }); }
   $('readDlBtn').addEventListener('click', function(){ openReadingDeadlines(); });
   $('arenaDlBtn').addEventListener('click', function(){ openArenaDeadlines(); });
   loadExams();
@@ -6453,7 +6481,7 @@ function startGradedQuizConfirmed(chapter, closesAt, extraAtt) {
   // Heads-up: this graded quiz is proctored (lightweight). Tell the student before
   // fullscreen engages so it is not a surprise. They can back out here.
   var dueNote = (closesAt !== null && typeof closesAt === 'number') ? ('\n\u2022 Due by ' + new Date(closesAt).toLocaleString() + '.') : '';
-  var ready = window.confirm('This is a graded, proctored quiz for Chapter ' + chapter + '.\n\n\u2022 You have ONE attempt.\n\u2022 It runs in fullscreen; leaving the tab, exiting fullscreen, or copy/paste is recorded and repeated flags auto-submit.\n\u2022 No webcam is used.' + dueNote + '\n\nStart now?');
+  var ready = window.confirm('This is a graded, proctored quiz for Chapter ' + chapter + '.\n\n\u2022 You have ONE attempt.\n\u2022 It runs in fullscreen; leaving the tab, exiting fullscreen, or copy/paste is recorded and repeated flags auto-submit.' + ((typeof MNSelfStudy !== 'undefined' && MNSelfStudy.isSelfStudyCached(courseId)) ? '\n\u2022 Your camera is on and an integrity record is kept.' : '\n\u2022 No webcam is used.') + dueNote + '\n\nStart now?');
   if (!ready) { return; }
   area.innerHTML = '<div class="q-card"><span class="spinner"></span> &nbsp;Checking your attempts…</div>';
 
