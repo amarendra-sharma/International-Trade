@@ -538,13 +538,15 @@
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="mn-proctor.js"></script>
+<script src="sheetwise-core.js?v=itsw1"></script>
+<script src="it-sw-portal.js?v=itsw1"></script>
 <script src="mn-selfstudy.js"></script>
 <script>
 /* ====================================================================
    CONFIG
    ==================================================================== */
 var SUPABASE_URL = 'https://rtaiivegcqqmdchpguzn.supabase.co';
-var IT_BUILD = 'intltrade-2026-10-pvname';
+var IT_BUILD = 'intltrade-2026-12-sheetwise';
 var SUPABASE_ANON_KEY = 'sb_publishable_KCPCMiKYQoEUgG45DVF5uA_ke-UxQKm';
 var sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 // ---- Password-reset (recovery) handling ---------------------------------
@@ -2006,7 +2008,7 @@ function openOfflineExams(course){
   function paint(){
     if(exams.length===0){ $('oeGrid').innerHTML='<div class="card empty">No paper exams yet. Add one above (e.g. &ldquo;Midterm 1&rdquo;).</div>'; return; }
     var h='<div class="tbl-wrap"><table class="tbl"><thead><tr><th scope="col">Student</th>';
-    exams.forEach(function(e){ h+='<th scope="col">'+esc(e.name)+'<div style="font-weight:400;font-size:10.5px;color:var(--text-subtle);text-transform:none;letter-spacing:0;">'+(e.bucket==='final'?'Final':'Midterm')+' · <span class="oe-del" data-del="'+e.id+'" style="cursor:pointer;color:var(--rose,#e5626b);">remove</span></div></th>'; });
+    exams.forEach(function(e){ h+='<th scope="col">'+esc(e.name)+'<div style="font-weight:400;font-size:10.5px;color:var(--text-subtle);text-transform:none;letter-spacing:0;">'+(e.bucket==='final'?'Final':'Midterm')+' · <span class="oe-sw" data-sw="'+e.id+'" data-swt="'+esc(e.name)+'" style="cursor:pointer;color:var(--accent,#7c6df2);" title="Print, scan and grade this exam on bubble sheets">bubble sheets</span> · <span class="oe-del" data-del="'+e.id+'" style="cursor:pointer;color:var(--rose,#e5626b);">remove</span></div></th>'; });
     h+='</tr></thead><tbody>';
     students.forEach(function(st){
       h+='<tr><th scope="row" style="font-weight:500;">'+esc(st.full_name||st.email)+'</th>';
@@ -2016,6 +2018,12 @@ function openOfflineExams(course){
     h+='</tbody></table></div>';
     if(students.length===0){ h='<div class="card empty">No enrolled students yet.</div>'; }
     $('oeGrid').innerHTML=h;
+    Array.prototype.forEach.call($('oeGrid').querySelectorAll('[data-sw]'), function(b){ b.addEventListener('click', function(){
+      if(typeof SWPortal==='undefined'){ alert('Bubble-sheet module (it-sw-portal.js) did not load. Hard-refresh the page.'); return; }
+      var _id=b.getAttribute('data-sw'), _t=b.getAttribute('data-swt');
+      State.teachCourseId=courseId; $('modalHost').innerHTML='';
+      SWPortal.open(_id, _t);
+    }); });
     Array.prototype.forEach.call($('oeGrid').querySelectorAll('[data-del]'), function(b){ b.addEventListener('click', function(){
       if(!confirm('Remove this paper exam and all its scores?')){ return; }
       sb.from('it_offline_exams').delete().eq('id',b.getAttribute('data-del')).then(function(rr){ if(rr.error){ msg(rr.error.message,false); } else { load(); } });
@@ -7499,7 +7507,7 @@ function loadMyExams() {
       var accomByCourse = {}; accoms.forEach(function(a){ accomByCourse[a.course_id]=a; });
       var ovrByExam = {}; ((r[3]&&r[3].data)?r[3].data:[]).forEach(function(o){ if(o.exam_id){ ovrByExam[o.exam_id]=o; } });
       var activeByExam = {}; ((r[4]&&r[4].data)?r[4].data:[]).forEach(function(z){ if(z.exam_id){ activeByExam[z.exam_id]=z; } });
-      if (exams.length === 0) { host.innerHTML = '<div class="card empty">No exams have been assigned yet.</div>'; return; }
+      if (exams.length === 0) { host.innerHTML = '<div class="card empty">No exams have been assigned yet.</div>'; if (window.SWPortal && SWPortal.studentSection) { SWPortal.studentSection(host); } return; }
       // count graded SITTINGS per exam = graded attempts on that exam's first item
       var sittingsBy = {}; var lastPts = {};
       exams.forEach(function(e){ sittingsBy[e.id]=0; });
@@ -7567,6 +7575,7 @@ function loadMyExams() {
           '<div style="display:flex;flex-direction:column;gap:8px;align-items:flex-end;">' + statusHtml + action + '</div></div>';
       });
       host.innerHTML = html;
+      if (window.SWPortal && SWPortal.studentSection) { SWPortal.studentSection(host); }
       Array.prototype.forEach.call(host.querySelectorAll('[data-review]'), function(b) {
         b.addEventListener('click', function() { openExamReview(b.getAttribute('data-review')); });
       });
