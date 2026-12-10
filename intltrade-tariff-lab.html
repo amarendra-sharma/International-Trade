@@ -221,7 +221,7 @@ function finish(){
   $('finalPct').textContent=Math.round(avg*100)+'%';
   $('finalMsg').textContent = avg>0.9?'You can take a tariff apart blindfolded.'
     : avg>0.6?'Good instincts — nail down the algebra: imports 40−4t, DWL 2t², optimal tariff only for the large country.'
-    : 'Re-read §8.2–8.4 and run the lab again with the formulas beside you.';
+    : 'Re-read §8.2–8.5 and run the lab again with the formulas beside you.';
   var rec='<table><thead><tr><th>Challenge</th><th>Your tariff</th><th>Target</th><th>Score</th></tr></thead><tbody>';
   var targets=['$5.00','$0.00','$4.76'];
   G.scores.forEach(function(s,i){ rec+='<tr><td>'+(i+1)+'</td><td>$'+G.choices[i].toFixed(2)+'</td><td>'+targets[i]+'</td><td>'+Math.round(s*100)+'%</td></tr>'; });
@@ -309,5 +309,6 @@ boot();
   if(document.readyState==='loading'){ document.addEventListener('DOMContentLoaded', boot); } else { boot(); }
 })();
 </script>
+<script src="macronations-enhance.js" defer></script>
 </body>
 </html>
