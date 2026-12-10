@@ -1989,7 +1989,7 @@ function openOfflineExams(course){
     '<div id="oeGrid">'+loadingCard()+'</div>'+
     '<div class="inline-actions" style="justify-content:flex-end;margin-top:14px;"><button class="btn btn-ghost" id="oeClose">Close</button><button class="btn btn-primary" id="oeSave">Save scores</button></div></div>';
   $('modalHost').appendChild(m);
-  function close(){ $('modalHost').innerHTML=''; renderGradebook($('viewHost')); }
+  function close(){ $('modalHost').innerHTML=''; if(currentView==='exams'){ renderExams($('viewHost')); } else { renderGradebook($('viewHost')); } }
   function msg(t,ok){ var e=$('oeMsg'); e.textContent=t; e.className='msg '+(ok?'ok':'err'); e.style.display='block'; }
   $('oeClose').addEventListener('click', close);
   var exams=[], students=[], scoreBy={};
@@ -2008,7 +2008,7 @@ function openOfflineExams(course){
   function paint(){
     if(exams.length===0){ $('oeGrid').innerHTML='<div class="card empty">No paper exams yet. Add one above (e.g. &ldquo;Midterm 1&rdquo;).</div>'; return; }
     var h='<div class="tbl-wrap"><table class="tbl"><thead><tr><th scope="col">Student</th>';
-    exams.forEach(function(e){ h+='<th scope="col">'+esc(e.name)+'<div style="font-weight:400;font-size:10.5px;color:var(--text-subtle);text-transform:none;letter-spacing:0;">'+(e.bucket==='final'?'Final':'Midterm')+' · <span class="oe-sw" data-sw="'+e.id+'" data-swt="'+esc(e.name)+'" style="cursor:pointer;color:var(--accent,#7c6df2);" title="Print, scan and grade this exam on bubble sheets">bubble sheets</span> · <span class="oe-del" data-del="'+e.id+'" style="cursor:pointer;color:var(--rose,#e5626b);">remove</span></div></th>'; });
+    exams.forEach(function(e){ h+='<th scope="col">'+esc(e.name)+'<div style="font-weight:400;font-size:10.5px;color:var(--text-subtle);text-transform:none;letter-spacing:0;">'+(e.bucket==='final'?'Final':'Midterm')+' · <span class="oe-del" data-del="'+e.id+'" style="cursor:pointer;color:var(--rose,#e5626b);">remove</span></div></th>'; });
     h+='</tr></thead><tbody>';
     students.forEach(function(st){
       h+='<tr><th scope="row" style="font-weight:500;">'+esc(st.full_name||st.email)+'</th>';
@@ -2018,12 +2018,6 @@ function openOfflineExams(course){
     h+='</tbody></table></div>';
     if(students.length===0){ h='<div class="card empty">No enrolled students yet.</div>'; }
     $('oeGrid').innerHTML=h;
-    Array.prototype.forEach.call($('oeGrid').querySelectorAll('[data-sw]'), function(b){ b.addEventListener('click', function(){
-      if(typeof SWPortal==='undefined'){ alert('Bubble-sheet module (it-sw-portal.js) did not load. Hard-refresh the page.'); return; }
-      var _id=b.getAttribute('data-sw'), _t=b.getAttribute('data-swt');
-      State.teachCourseId=courseId; $('modalHost').innerHTML='';
-      SWPortal.open(_id, _t);
-    }); });
     Array.prototype.forEach.call($('oeGrid').querySelectorAll('[data-del]'), function(b){ b.addEventListener('click', function(){
       if(!confirm('Remove this paper exam and all its scores?')){ return; }
       sb.from('it_offline_exams').delete().eq('id',b.getAttribute('data-del')).then(function(rr){ if(rr.error){ msg(rr.error.message,false); } else { load(); } });
@@ -4114,7 +4108,7 @@ function openSubmissions(asgId, title, points){
 
 function renderExams(host){
   if(!needCourse(host)){ return; }
-  host.innerHTML='<div style="margin-bottom:16px;display:flex;gap:10px;flex-wrap:wrap;"><button class="btn btn-primary" id="newExamBtn">+ Assemble exam</button><button class="btn btn-ghost" id="libBtn">\uD83D\uDCDA Use a ready-made exam</button><button class="btn btn-ghost" id="quizDlBtn">\u23F0 Quiz deadlines</button><button class="btn btn-ghost" id="readDlBtn">\uD83D\uDCD6 Reading deadlines</button><button class="btn btn-ghost" id="arenaDlBtn">\uD83C\uDFAE Arena deadlines</button></div><div id="examList">'+loadingCard()+'</div>';
+  host.innerHTML='<div style="margin-bottom:16px;display:flex;gap:10px;flex-wrap:wrap;"><button class="btn btn-primary" id="newExamBtn">+ Assemble exam</button><button class="btn btn-ghost" id="libBtn">\uD83D\uDCDA Use a ready-made exam</button><button class="btn btn-ghost" id="quizDlBtn">\u23F0 Quiz deadlines</button><button class="btn btn-ghost" id="readDlBtn">\uD83D\uDCD6 Reading deadlines</button><button class="btn btn-ghost" id="arenaDlBtn">\uD83C\uDFAE Arena deadlines</button></div><div id="examList">'+loadingCard()+'</div><div id="paperExamList" style="margin-top:22px;"></div>';
   $('newExamBtn').addEventListener('click', function(){ openAssembler(); });
   $('libBtn').addEventListener('click', function(){ openExamLibrary(); });
   $('quizDlBtn').addEventListener('click', function(){ openQuizDeadlines(); });
@@ -4252,7 +4246,52 @@ function openQuizDeadlines(){
   });
 }
 
+// Paper exams (it_offline_exams): print, scan and grade on bubble sheets, or type scores.
+// Each one counts toward the Midterm or Final component, averaged with any others in that bucket.
+function loadPaperExams(){
+  var host=$('paperExamList'); if(!host || !State.teachCourseId){ return; }
+  var cid=State.teachCourseId;
+  sb.from('it_offline_exams').select('id,name,bucket,position,created_at').eq('course_id',cid).order('position',{ascending:true}).order('created_at',{ascending:true}).then(function(res){
+    if(!$('paperExamList')){ return; }
+    if(res.error){ host.innerHTML=''; return; }
+    var rows=res.data||[];
+    var h='<h3 style="font-size:18px;margin:0 0 4px;">Paper exams</h3>'+
+      '<div style="font-size:12.5px;color:var(--text-muted);margin-bottom:10px;">Exams given in person. <b>Bubble sheets</b> prints answer sheets (questions come from any exam above, published or not), reads the scans and grades them. Scores go to the gradebook as a percent and count toward the <b>Midterm</b> or <b>Final</b> component.</div>'+
+      '<div class="card" style="margin-bottom:10px;"><div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;">'+
+        '<div class="field" style="margin:0;flex:1;min-width:180px;"><label>New paper exam</label><input id="peName" placeholder="e.g. Midterm 1 (in class)"></div>'+
+        '<div class="field" style="margin:0;"><label>Counts as</label><select id="peBucket"><option value="midterm">Midterm</option><option value="final">Final</option></select></div>'+
+        '<button class="btn btn-primary btn-sm" id="peAdd">Add paper exam</button></div><div id="peMsg" class="msg"></div></div>';
+    if(rows.length){
+      h+='<div class="tbl-wrap"><table class="tbl"><thead><tr><th scope="col">Paper exam</th><th scope="col">Counts as</th><th scope="col"></th></tr></thead><tbody>';
+      rows.forEach(function(e){
+        h+='<tr><td>'+esc(e.name)+'</td><td>'+(e.bucket==='final'?'Final':'Midterm')+'</td>'+
+          '<td class="inline-actions"><button class="btn btn-primary btn-sm" data-pebubble="'+e.id+'" data-petitle="'+esc(e.name)+'" title="Print per-student bubble sheets, scan them, and grade automatically">Bubble sheets</button>'+
+          '<button class="btn btn-ghost btn-sm" data-pescores="1">Enter scores</button></td></tr>';
+      });
+      h+='</tbody></table></div>';
+    }
+    host.innerHTML=h;
+    $('peAdd').addEventListener('click', function(){
+      var name=($('peName').value||'').trim(), m=$('peMsg');
+      if(!name){ m.textContent='Enter a name.'; m.className='msg err'; m.style.display='block'; return; }
+      $('peAdd').disabled=true;
+      sb.from('it_offline_exams').insert({ course_id:cid, name:name, bucket:$('peBucket').value, position:rows.length }).then(function(r){
+        $('peAdd').disabled=false;
+        if(r.error){ m.textContent=r.error.message; m.className='msg err'; m.style.display='block'; return; }
+        loadPaperExams();
+      });
+    });
+    Array.prototype.forEach.call(host.querySelectorAll('[data-pebubble]'), function(b){ b.addEventListener('click', function(){
+      if(typeof SWPortal==='undefined'){ alert('Bubble-sheet module (it-sw-portal.js) did not load. Hard-refresh the page.'); return; }
+      SWPortal.open(b.getAttribute('data-pebubble'), b.getAttribute('data-petitle'));
+    }); });
+    Array.prototype.forEach.call(host.querySelectorAll('[data-pescores]'), function(b){ b.addEventListener('click', function(){
+      var c=findCourse(cid) || { id:cid }; openOfflineExams(c);
+    }); });
+  });
+}
 function loadExams(){
+  try{ loadPaperExams(); }catch(_pe){}
   sb.from('it_exams').select('*').eq('course_id',State.teachCourseId).order('created_at',{ascending:false}).then(function(res){
     var rows=res.data?res.data:[];
     if(rows.length===0){ $('examList').innerHTML='<div class="card empty">No exams yet. Use “Assemble exam” to build a midterm or final from the item bank.</div>'; return; }
