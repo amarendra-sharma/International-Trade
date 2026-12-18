@@ -543,7 +543,7 @@
    CONFIG
    ==================================================================== */
 var SUPABASE_URL = 'https://rtaiivegcqqmdchpguzn.supabase.co';
-var IT_BUILD = 'intltrade-2026-10-pvname';
+var IT_BUILD = 'intltrade-2026-12-ta-announce';
 var SUPABASE_ANON_KEY = 'sb_publishable_KCPCMiKYQoEUgG45DVF5uA_ke-UxQKm';
 var sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 // ---- Password-reset (recovery) handling ---------------------------------
@@ -1136,14 +1136,16 @@ function staffRow(cid){ cid=cid||State.teachCourseId; var a=State.staff||[]; for
 function canViewCourse(cid){ if(isOwnerOrAdmin()){ return true; } var s=staffRow(cid); return !!(s && (s.can_view||s.can_grade||s.can_edit)); }
 function canGradeCourse(cid){ if(isOwnerOrAdmin()){ return true; } var s=staffRow(cid); return !!(s && (s.can_grade||s.can_edit)); }
 function canEditCourse(cid){ if(isOwnerOrAdmin()){ return true; } var s=staffRow(cid); return !!(s && s.can_edit); }
+// Post announcements: Edit TAs could always do this; "Announce" grants it on its own.
+function canAnnounceCourse(cid){ if(isOwnerOrAdmin()){ return true; } var s=staffRow(cid); return !!(s && (s.can_edit || s.can_announce)); }
 // Load the courses where THIS user is a TA; returns true if any (=> TA mode).
 function loadStaffCourses(){
   if(!State.user){ State.staff=[]; return Promise.resolve(false); }
-  return sb.from('it_course_staff').select('course_id,can_view,can_grade,can_edit').eq('user_id',State.user.id).then(function(res){
+  return sb.from('it_course_staff').select('course_id,can_view,can_grade,can_edit,can_announce').eq('user_id',State.user.id).then(function(res){
     var rows=(res && res.data)?res.data:[];
     if(res && res.error){ console.warn('loadStaffCourses',res.error.message); }
     if(rows.length===0){ State.staff=[]; return false; }
-    State.staff=rows.map(function(r){ return { course_id:r.course_id, can_view:r.can_view, can_grade:r.can_grade, can_edit:r.can_edit }; });
+    State.staff=rows.map(function(r){ return { course_id:r.course_id, can_view:r.can_view, can_grade:r.can_grade, can_edit:r.can_edit, can_announce:r.can_announce }; });
     var ids=rows.map(function(r){ return r.course_id; });
     return sb.from('it_courses').select('*').in('id',ids).then(function(cr){
       State.courses=(cr && cr.data)?cr.data:[];
@@ -1159,7 +1161,7 @@ function applyTARestrictions(){
   var vis={ dashboard:false, courses:false, flags:false,
             roster:canViewCourse(cid), gradebook:canViewCourse(cid), analytics:canViewCourse(cid),
             grading:canGradeCourse(cid),
-            materials:canEditCourse(cid), announce:canEditCourse(cid), exams:canEditCourse(cid), assignments:canEditCourse(cid) };
+            materials:canEditCourse(cid), announce:canAnnounceCourse(cid), exams:canEditCourse(cid), assignments:canEditCourse(cid) };
   Object.keys(vis).forEach(function(v){
     var it=document.querySelector('#teachGroup .nav-item[data-view="'+v+'"]');
     if(it){ it.classList.toggle('hidden', !vis[v]); }
@@ -1175,7 +1177,8 @@ function openManageTAs(course){
     '<div class="inline-actions" style="gap:16px;flex-wrap:wrap;margin:2px 0 10px;">'+
       '<label style="display:flex;align-items:center;gap:6px;font-size:13px;"><input type="checkbox" id="taCanView" checked> View (roster, gradebook, student work)</label>'+
       '<label style="display:flex;align-items:center;gap:6px;font-size:13px;"><input type="checkbox" id="taCanGrade" checked> Grade (finalize scores, overrides)</label>'+
-      '<label style="display:flex;align-items:center;gap:6px;font-size:13px;"><input type="checkbox" id="taCanEdit"> Edit (exams, deadlines, assignments)</label>'+
+      '<label style="display:flex;align-items:center;gap:6px;font-size:13px;"><input type="checkbox" id="taCanEdit"> Edit (exams, deadlines, assignments, announcements)</label>'+
+      '<label style="display:flex;align-items:center;gap:6px;font-size:13px;"><input type="checkbox" id="taCanAnnounce"> Post announcements</label>'+
     '</div>'+
     '<div class="inline-actions" style="justify-content:flex-end;margin-bottom:8px;"><button class="btn btn-primary btn-sm" id="taAdd">Add TA</button></div>'+
     '<div id="taList">'+loadingCard()+'</div>'+
@@ -1187,7 +1190,7 @@ function openManageTAs(course){
   $('taClose').addEventListener('click', close);
   m.addEventListener('click', function(e){ if(e.target===m){ close(); } });
   function refresh(){
-    sb.from('it_course_staff').select('user_id,can_view,can_grade,can_edit').eq('course_id',course.id).then(function(r){
+    sb.from('it_course_staff').select('user_id,can_view,can_grade,can_edit,can_announce').eq('course_id',course.id).then(function(r){
       if(r.error){ $('taList').innerHTML='<div class="card empty">Could not load TAs: '+esc(taErr(r.error))+'</div>'; return; }
       var rows=r.data?r.data:[];
       if(rows.length===0){ $('taList').innerHTML='<div class="card empty">No TAs yet.</div>'; return; }
@@ -1200,12 +1203,12 @@ function openManageTAs(course){
   }
   function renderRows(rows){
     (function(){
-      var h='<div class="tbl-wrap"><table class="tbl"><thead><tr><th>TA</th><th>View</th><th>Grade</th><th>Edit</th><th></th></tr></thead><tbody>';
+      var h='<div class="tbl-wrap"><table class="tbl"><thead><tr><th>TA</th><th>View</th><th>Grade</th><th>Edit</th><th>Announce</th><th></th></tr></thead><tbody>';
       rows.forEach(function(t){
         var p=t.it_profiles||{}; var who=esc(p.full_name||p.email||t.user_id);
         function ck(field,val){ return '<input type="checkbox" data-uid="'+t.user_id+'" data-cap="'+field+'"'+(val?' checked':'')+'>'; }
         h+='<tr><th scope="row" style="font-weight:500;">'+who+(p.full_name?('<div style="font-weight:400;font-size:11px;color:var(--text-subtle);">'+esc(p.email||'')+'</div>'):'')+'</th>'+
-          '<td>'+ck('can_view',t.can_view)+'</td><td>'+ck('can_grade',t.can_grade)+'</td><td>'+ck('can_edit',t.can_edit)+'</td>'+
+          '<td>'+ck('can_view',t.can_view)+'</td><td>'+ck('can_grade',t.can_grade)+'</td><td>'+ck('can_edit',t.can_edit)+'</td><td>'+ck('can_announce',t.can_announce)+'</td>'+
           '<td class="inline-actions"><button class="btn btn-ghost btn-sm" data-tasave="'+t.user_id+'">Save</button> <button class="btn btn-danger btn-sm" data-tarem="'+t.user_id+'">Remove</button></td></tr>';
       });
       h+='</tbody></table></div>';
@@ -1229,7 +1232,7 @@ function openManageTAs(course){
     sb.from('it_profiles').select('id').eq('email',email).maybeSingle().then(function(res){
       if(res.error || !res.data){ msg('No account found with that email. The TA must sign up first.',false); $('taAdd').disabled=false; return; }
       var row={ course_id:course.id, user_id:res.data.id, role:'ta',
-                can_view:$('taCanView').checked, can_grade:$('taCanGrade').checked, can_edit:$('taCanEdit').checked,
+                can_view:$('taCanView').checked, can_grade:$('taCanGrade').checked, can_edit:$('taCanEdit').checked, can_announce:$('taCanAnnounce').checked,
                 added_by:State.user.id };
       sb.from('it_course_staff').upsert(row,{onConflict:'course_id,user_id'}).then(function(ins){
         $('taAdd').disabled=false;
@@ -1299,7 +1302,8 @@ function taViewAllowed(view){
   var cid=State.teachCourseId;
   if(view==='roster'||view==='gradebook'||view==='analytics'){ return canViewCourse(cid); }
   if(view==='grading'){ return canGradeCourse(cid); }
-  if(view==='materials'||view==='announce'||view==='exams'||view==='assignments'){ return canEditCourse(cid); }
+  if(view==='announce'){ return canAnnounceCourse(cid); }
+  if(view==='materials'||view==='exams'||view==='assignments'){ return canEditCourse(cid); }
   return false;   // dashboard, courses, flags are not available to TAs
 }
 function viewAllowed(view){
@@ -1633,6 +1637,11 @@ function emailStudents(subject, body){
     window.location.href=mailto;
   });
 }
+// Owners, admins and Edit TAs can delete any announcement; an "Announce"-only TA only their own.
+function annCanDelete(a){
+  if(!State.isTA || canEditCourse(State.teachCourseId)){ return true; }
+  return !!(a && State.user && String(a.created_by)===String(State.user.id));
+}
 function loadAnnounceList(){
   sb.from('it_announcements').select('*').eq('course_id',State.teachCourseId).order('created_at',{ascending:false}).then(function(r){
     var rows=r.data?r.data:[];
@@ -1645,7 +1654,7 @@ function loadAnnounceList(){
           '<div style="flex:1;"><div style="font-size:14px;font-weight:600;color:var(--text-bright);">'+esc(a.title)+'</div>'+
           '<div style="font-size:13px;color:var(--text-muted);margin-top:3px;white-space:pre-wrap;">'+esc(a.body)+'</div>'+
           '<div style="font-size:11px;color:var(--text-subtle);margin-top:4px;">'+esc(when)+'</div></div>'+
-          '<button class="btn btn-danger btn-sm" data-delann="'+a.id+'">Delete</button></div></div>';
+          (annCanDelete(a) ? '<button class="btn btn-danger btn-sm" data-delann="'+a.id+'">Delete</button>' : '')+'</div></div>';
     });
     html+='</div>';
     $('annList').innerHTML=html;
